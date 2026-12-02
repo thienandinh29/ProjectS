@@ -11,11 +11,14 @@ _SUB["−"], _SUP["−"] = "₋", "⁻"  # U+2212 minus sign, as produced by Wor
 # _ or ^ followed by {group}, (group) or one letter/digit/sign.
 _PATTERN = re.compile(r"([_^])(\{[^{}\n]*\}|\([^()\n]*\)|[A-Za-z0-9+\-=])")
 
-def convert_scripts(text):
-    """Return (new_text, skipped). Markup that cannot be fully converted is left unchanged."""
+def convert_scripts(text, guard=False):
+    """Return (new_text, skipped). Markup that cannot be fully converted is left unchanged.
+    With guard=True a single-character "_x" glued to more letters ("lập_trình") is a word, not a subscript."""
     skipped = []
     def replace(match):
         mark, body = match.groups()
+        if guard and mark == "_" and body[0] not in "{(" and re.match(r"\w", match.string[match.end():match.end() + 1]):
+            return match.group()
         table = _SUB if mark == "_" else _SUP
         keep = body.startswith("(")
         inner = body[1:-1] if body[0] in "{(" else body
@@ -46,7 +49,7 @@ _SYMBOLS = dict(
     iff="⟺", mapsto="↦", uparrow="↑", downarrow="↓", longrightarrow="⟶", ldots="…", cdots="⋯", dots="…",
     vdots="⋮", ddots="⋱", degree="°", prime="′", angle="∠", perp="⊥", parallel="∥", mid="∣", therefore="∴",
     because="∵", langle="⟨", rangle="⟩", lfloor="⌊", rfloor="⌋", lceil="⌈", rceil="⌉", hbar="ℏ", ell="ℓ",
-    Re="ℜ", Im="ℑ", aleph="ℵ", top="⊤", triangle="△", square="□", checkmark="✓",
+    odot="⊙", lVert="‖", rVert="‖", Vert="‖", Re="ℜ", Im="ℑ", aleph="ℵ", top="⊤", triangle="△", square="□", checkmark="✓",
 )
 _SYMBOLS["in"] = _SYMBOLS.pop("in_")
 _SYMBOLS["sqrt"] = None  # handled as a command with an argument
@@ -55,9 +58,11 @@ _NAMED = {"sin", "cos", "tan", "cot", "sec", "csc", "log", "ln", "exp", "lim", "
           "arcsin", "arccos", "arctan", "sinh", "cosh", "tanh", "det", "dim", "gcd", "mod", "arg", "deg", "ker"}
 _SPACES = {",": " ", ";": " ", ":": " ", " ": " ", "!": "", "quad": "  ", "qquad": "    "}
 _ESCAPED = set("{}%&_$#")
+_MATRICES = {"bmatrix", "pmatrix", "matrix", "vmatrix", "Bmatrix"}
+_ALIGNED = {"aligned", "align", "align*", "split", "gathered", "equation", "equation*", "array"}
 _ACCENTS = dict(hat="\u0302", widehat="\u0302", bar="\u0304", overline="\u0304", vec="\u20d7", dot="\u0307",
                 ddot="\u0308", tilde="\u0303", widetilde="\u0303", underline="\u0332")
-_STYLE_PLAIN = {"text", "mathrm", "mathit", "mathbb", "mathcal", "mathsf", "mathtt", "operatorname", "textrm",
+_STYLE_PLAIN = {"boxed", "text", "mathrm", "mathit", "mathbb", "mathcal", "mathsf", "mathtt", "operatorname", "textrm",
                 "textit", "displaystyle", "mbox"}
 _STYLE_BOLD = {"mathbf", "boldsymbol", "bm", "textbf"}
 _BLACKBOARD = dict(zip("CHNPQRZ", "ℂℍℕℙℚℝℤ"))
@@ -117,6 +122,8 @@ def _latex(s, skipped, eat=False):
                 nxt = s[i + 1]
                 if nxt == "\\":
                     out.append("\n")
+                elif nxt == "|":
+                    out.append("‖")
                 elif nxt in _SPACES:
                     out.append(_SPACES[nxt])
                 elif nxt in _ESCAPED or nxt in string.punctuation:
@@ -127,8 +134,8 @@ def _latex(s, skipped, eat=False):
                 i += 2
                 continue
             name, i = m.group(1), i + m.end()
-            if name in _GREEK:
-                out.append(_GREEK[name])
+            if name in _GREEK or (name in ("partial", "nabla") and eat):
+                out.append(_GREEK.get(name) or _SYMBOLS[name])
                 # TeX ignores the space after a command: "\\pi r^2" is "πr²".
                 if eat and re.match(r" +[A-Za-z0-9]", s[i:]):
                     i += len(s[i:]) - len(s[i:].lstrip(" "))
@@ -144,7 +151,21 @@ def _latex(s, skipped, eat=False):
             elif name in ("begin", "end"):
                 got = _arg(s, i)
                 if got:
-                    i = got[1]
+                    env, i = got[0], got[1]
+                    closing = "\\end{" + env + "}"
+                    end = s.find(closing, i) if name == "begin" else -1
+                    if end >= 0 and env in _MATRICES:
+                        rows = [r for r in re.split(r"\\\\", s[i:end]) if r.strip()]
+                        cells = [[_latex(c.strip(), skipped, eat) for c in r.split("&")] for r in rows]
+                        if cells and all(len(r) == 1 for r in cells):
+                            out.append("[" + ", ".join(r[0] for r in cells) + "]ᵀ")
+                        else:
+                            out.append("[" + ", ".join("[" + ", ".join(r) + "]" for r in cells) + "]")
+                        i = end + len(closing)
+                    elif end >= 0 and env in _ALIGNED:
+                        body = _latex(s[i:end], skipped, eat).replace("&", "")
+                        out.append("\n".join(l.strip() for l in body.split("\n") if l.strip()))
+                        i = end + len(closing)
             elif name == "frac" or name == "dfrac" or name == "tfrac":
                 a, b = _arg(s, i), None
                 if a:
@@ -246,18 +267,39 @@ def _html_script(match, skipped):
         return (_KEEP_SUB if is_sub else _KEEP_SUP) + (body if len(body) == 1 else "(" + body + ")")
 
 
+def _fallback_scripts(text, skipped):
+    """Leftover _{...}/^{...} (no Unicode form) -> readable _(...)/^(...), protected from later passes."""
+    def replace(match):
+        mark, body = match.groups()
+        if not body.startswith("{"):
+            return match.group()
+        skipped.append(_FALLBACK_NOTE)
+        return (_KEEP_SUB if mark == "_" else _KEEP_SUP) + "(" + body[1:-1] + ")"
+    return _PATTERN.sub(replace, text)
+
+
+def _math_span(inner, skipped):
+    """One $...$ / $$...$$ / \\(...\\) region: strict TeX rules (_j glued to a letter is still a subscript)."""
+    text = _latex(inner, skipped, True)
+    text, left = convert_scripts(text)
+    skipped.extend(x for x in left if not x[1:].startswith("{"))
+    text = _fallback_scripts(text, skipped)
+    return "\n".join(l.strip() for l in text.split("\n") if l.strip())
+
+
 def convert_math(text):
     """Translate LaTeX, then a_j^(1) markup. Returns (new_text, skipped)."""
     skipped = []
     for pattern in _MATH_SPANS:
         # Delimiters count only if the inside looks like math: "$5 and $6" and Markdown's
         # escaped brackets "\\[1, 2\\]" stay as text. "$$" is always math.
-        text = pattern.sub(lambda m: _latex(m.group(1), skipped, True) if pattern is _MATH_SPANS[0] or re.search(r"\\[A-Za-z]|[\^_{]", m.group(1)) else m.group(0), text)
+        text = pattern.sub(lambda m: _math_span(m.group(1), skipped) if pattern is _MATH_SPANS[0] or re.search(r"\\[A-Za-z]|[\^_{]", m.group(1)) or (pattern is _MATH_SPANS[-1] and m.group(1) == m.group(1).strip()) else m.group(0), text)
     text = _latex(text, skipped)
     text = _HTML_SCRIPT.sub(lambda m: _html_script(m, skipped), text)
     text = _BOLD_MD.sub(lambda m: _markdown_bold(m.group(1), skipped), text)
-    text, left = convert_scripts(text)
-    skipped = skipped + left
+    text, left = convert_scripts(text, guard=True)
+    text = _fallback_scripts(text, skipped)
+    skipped = skipped + [x for x in left if not x[1:].startswith("{")]
     plain, fallback = skipped.count(_PLAIN_NOTE), skipped.count(_FALLBACK_NOTE)
     skipped = [x for x in skipped if x not in (_PLAIN_NOTE, _FALLBACK_NOTE)]
     if fallback:
@@ -281,6 +323,8 @@ def markdown_to_text(text):
         line = re.sub(r"^\s*>+ ?", "", line)
         line = re.sub(r"^\s*#{1,6}\s+", "", line)
         line = re.sub(r"^(\s*)[-*+] +", r"\1• ", line)  # "- " would start a Docs list
+        line = re.sub(r"^(\s*)(\d+)\. ", r"\1\2) ", line)  # "1. " would start a numbered list
+        line = re.sub(r"`([^`\n]*)`", r"\1", line)
         if line.strip().startswith("|") and line.strip().endswith("|"):
             cells = [c.strip() for c in line.strip()[1:-1].split("|")]
             line = " | ".join(c for c in cells if c)
@@ -292,7 +336,28 @@ def markdown_to_text(text):
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip("\n")
 
 
+_FENCE = re.compile(r"^[ \t]*```[^\n]*\n(.*?)\n?[ \t]*```[ \t]*$", re.S | re.M)
+_DIAGRAM = re.compile(r"[─│┬┴┼▶◀▼▲╲╱┌┐└┘╔╗╚╝]|-{4,}|-->|<--")
+DIAGRAM_PLACEHOLDER = "[Sơ đồ minh họa — chèn hình]"
+
+
+def code_blocks_to_text(text):
+    """Fenced code: ASCII-art diagrams cannot be typed (proportional font), so they become a
+    placeholder line; other blocks (data lists) keep their lines with spaces collapsed."""
+    diagrams = []
+    def replace(match):
+        block = match.group(1)
+        if _DIAGRAM.search(block):
+            diagrams.append(block)
+            return DIAGRAM_PLACEHOLDER
+        return "\n".join(re.sub(r"[ \t]{2,}", " ", line.strip()) for line in block.split("\n"))
+    return _FENCE.sub(replace, text), len(diagrams)
+
+
 def prepare_markdown(text):
     """Markdown/LaTeX source -> plain text ready to type. Returns (text, notes)."""
+    text, diagrams = code_blocks_to_text(text)
     text, notes = convert_math(text)
+    if diagrams:
+        notes.append(f"(thay {diagrams} sơ đồ vẽ bằng ký tự bằng dòng \"{DIAGRAM_PLACEHOLDER}\")")
     return markdown_to_text(text), notes

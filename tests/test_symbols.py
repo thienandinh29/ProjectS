@@ -1,6 +1,6 @@
 import unittest
 
-from telex_app.symbols import convert_math, convert_scripts, markdown_to_text, prepare_markdown
+from telex_app.symbols import convert_math, convert_scripts, markdown_to_text, prepare_markdown, code_blocks_to_text
 
 
 class SymbolTests(unittest.TestCase):
@@ -37,8 +37,8 @@ class SymbolTests(unittest.TestCase):
 
     def test_unknown_and_non_math_left_alone(self):
         out, skipped = convert_math(r"Giá $5 và $6. \foo x_{1,2}")
-        self.assertEqual(out, r"Giá $5 và $6. \foo x_{1,2}")
-        self.assertEqual(skipped, [r"\foo", "_{1,2}"])
+        self.assertEqual(out, r"Giá $5 và $6. \foo x_(1,2)")
+        self.assertEqual(skipped, [r"\foo", "(đổi sang dạng ^(…) hoặc _(…) ở 1 chỗ không có chỉ số Unicode)"])
         self.assertEqual(convert_math("Tiếng Việt có dấu.")[0], "Tiếng Việt có dấu.")
 
     def test_markdown_escapes_and_bold(self):
@@ -79,6 +79,26 @@ class SymbolTests(unittest.TestCase):
         src = r"ma trận: \[\[4, 3, 2, 3\], \[3, 4, 3, 2\]\] và F = \[\[1, 5\], \[3, 8\]\]"
         self.assertEqual(convert_math(src)[0], "ma trận: [[4, 3, 2, 3], [3, 4, 3, 2]] và F = [[1, 5], [3, 8]]")
         self.assertEqual(convert_math(r"\[\alpha^2\]")[0], "α²")
+
+    def test_matrices_aligned_and_words_with_underscore(self):
+        src = r"$W=\begin{bmatrix}0.48&0.75\\0.17&0.91\end{bmatrix},\ h=\begin{bmatrix}x^{(t)}\\a^{(t-1)}\end{bmatrix}$"
+        self.assertEqual(convert_math(src)[0], "W=[[0.48, 0.75], [0.17, 0.91]], h=[x⁽ᵗ⁾, a⁽ᵗ⁻¹⁾]ᵀ")
+        aligned = "$$\\begin{aligned}\nz&=Wx+b,\\\\\na&=\\tanh(z)\n\\end{aligned}$$"
+        self.assertEqual(convert_math(aligned)[0], "z=Wx+b,\na=tanh(z)")
+        words = "`lập_trình`, hôm_nay, bún_cá và $\\sum_jW_j \\odot \\boxed{x_i}$"
+        self.assertEqual(convert_math(words)[0], "`lập_trình`, hôm_nay, bún_cá và ∑ⱼWⱼ ⊙ xᵢ")
+        self.assertEqual(convert_math(r"$\frac{\partial L}{\partial a^{(t)}}$")[0], "(∂L)/(∂a⁽ᵗ⁾)")
+
+    def test_code_blocks_and_markdown_extras(self):
+        src = "Dữ liệu:\n\n```text\nD1 = [hôm_qua,  tôi,   học]\n```\n\n```text\n a ---- W ----> b\n```\n\n1. một\n\n`phở` là món"
+        text, notes = prepare_markdown(src)
+        self.assertEqual(text, "Dữ liệu:\n\nD1 = [hôm_qua, tôi, học]\n\n[Sơ đồ minh họa — chèn hình]\n\n1) một\n\nphở là món")
+        self.assertEqual(len(notes), 1)
+        self.assertEqual(code_blocks_to_text("```\nx\n```")[1], 0)
+
+    def test_plain_variables_in_dollars_but_not_prices(self):
+        self.assertEqual(convert_math("Đầu vào $x$ và $i=6$, $h$")[0], "Đầu vào x và i=6, h")
+        self.assertEqual(convert_math("Giá $5 và $6 nhé")[0], "Giá $5 và $6 nhé")
 
 
 if __name__ == "__main__":
