@@ -100,6 +100,10 @@ class SymbolTests(unittest.TestCase):
         self.assertEqual(convert_math("Đầu vào $x$ và $i=6$, $h$")[0], "Đầu vào x và i=6, h")
         self.assertEqual(convert_math("Giá $5 và $6 nhé")[0], "Giá $5 và $6 nhé")
 
+    def test_transpose_calligraphic_and_row_matrix(self):
+        out, skipped = convert_math(r"$(u,v)^\top$, $x^{\top}$, $\mathcal L_{\mathrm{BCE}}$, $\begin{bmatrix}2&-1\end{bmatrix}$, $\mathbb{R}^{2\times 2}$")
+        self.assertEqual(out, "(u,v)ᵀ, xᵀ, ℒ_(BCE), [2, -1], ℝ^(2×2)")
+
 
 if __name__ == "__main__":
     unittest.main()

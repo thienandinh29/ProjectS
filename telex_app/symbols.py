@@ -7,9 +7,10 @@ _SUB = dict(zip("0123456789+-=()aehijklmnoprstuvx", "₀₁₂₃₄₅₆₇₈
 _SUP = dict(zip("0123456789+-=()abcdefghijklmnoprstuvwxyz",
                 "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻ"))
 _SUP.update(zip("ABDEGHIJKLMNOPRTUVW", "ᴬᴮᴰᴱᴳᴴᴵᴶᴷᴸᴹᴺᴼᴾᴿᵀᵁⱽᵂ"))
+_SUP["⊤"] = "ᵀ"  # \top after ^
 _SUB["−"], _SUP["−"] = "₋", "⁻"  # U+2212 minus sign, as produced by Word/Docs
 # _ or ^ followed by {group}, (group) or one letter/digit/sign.
-_PATTERN = re.compile(r"([_^])(\{[^{}\n]*\}|\([^()\n]*\)|[A-Za-z0-9+\-=])")
+_PATTERN = re.compile(r"([_^])(\{[^{}\n]*\}|\([^()\n]*\)|[A-Za-z0-9+\-=⊤])")
 
 def convert_scripts(text, guard=False):
     """Return (new_text, skipped). Markup that cannot be fully converted is left unchanged.
@@ -49,7 +50,7 @@ _SYMBOLS = dict(
     iff="⟺", mapsto="↦", uparrow="↑", downarrow="↓", longrightarrow="⟶", ldots="…", cdots="⋯", dots="…",
     vdots="⋮", ddots="⋱", degree="°", prime="′", angle="∠", perp="⊥", parallel="∥", mid="∣", therefore="∴",
     because="∵", langle="⟨", rangle="⟩", lfloor="⌊", rfloor="⌋", lceil="⌈", rceil="⌉", hbar="ℏ", ell="ℓ",
-    odot="⊙", lVert="‖", rVert="‖", Vert="‖", Re="ℜ", Im="ℑ", aleph="ℵ", top="⊤", triangle="△", square="□", checkmark="✓",
+    odot="⊙", lVert="‖", rVert="‖", Vert="‖", intercal="⊤", Re="ℜ", Im="ℑ", aleph="ℵ", top="⊤", triangle="△", square="□", checkmark="✓",
 )
 _SYMBOLS["in"] = _SYMBOLS.pop("in_")
 _SYMBOLS["sqrt"] = None  # handled as a command with an argument
@@ -66,6 +67,7 @@ _STYLE_PLAIN = {"boxed", "text", "mathrm", "mathit", "mathbb", "mathcal", "maths
                 "textit", "displaystyle", "mbox"}
 _STYLE_BOLD = {"mathbf", "boldsymbol", "bm", "textbf"}
 _BLACKBOARD = dict(zip("CHNPQRZ", "ℂℍℕℙℚℝℤ"))
+_CALLIGRAPHIC = dict(zip("BEFHILMR", "ℬℰℱℋℐℒℳℛ"))
 
 
 def _bold(text):
@@ -141,6 +143,8 @@ def _latex(s, skipped, eat=False):
                     i += len(s[i:]) - len(s[i:].lstrip(" "))
             elif name in _SYMBOLS and _SYMBOLS[name]:
                 out.append(_SYMBOLS[name])
+                if eat and name in ("times", "cdot", "div") and re.match(r" +\S", s[i:]):
+                    i += len(s[i:]) - len(s[i:].lstrip(" "))
             elif name in _NAMED:
                 out.append(name)
             elif name in _SPACES:
@@ -157,7 +161,9 @@ def _latex(s, skipped, eat=False):
                     if end >= 0 and env in _MATRICES:
                         rows = [r for r in re.split(r"\\\\", s[i:end]) if r.strip()]
                         cells = [[_latex(c.strip(), skipped, eat) for c in r.split("&")] for r in rows]
-                        if cells and all(len(r) == 1 for r in cells):
+                        if len(cells) == 1:
+                            out.append("[" + ", ".join(cells[0]) + "]")
+                        elif cells and all(len(r) == 1 for r in cells):
                             out.append("[" + ", ".join(r[0] for r in cells) + "]ᵀ")
                         else:
                             out.append("[" + ", ".join("[" + ", ".join(r) + "]" for r in cells) + "]")
@@ -201,6 +207,8 @@ def _latex(s, skipped, eat=False):
                     body = _latex(a[0], skipped, eat)
                     if name == "mathbb":
                         body = "".join(_BLACKBOARD.get(ch, ch) for ch in body)
+                    elif name == "mathcal":
+                        body = "".join(_CALLIGRAPHIC.get(ch, ch) for ch in body)
                     elif name in _STYLE_BOLD:
                         body = _bold(body)
                     out.append(body)
