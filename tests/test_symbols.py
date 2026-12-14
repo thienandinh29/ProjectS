@@ -104,6 +104,15 @@ class SymbolTests(unittest.TestCase):
         out, skipped = convert_math(r"$(u,v)^\top$, $x^{\top}$, $\mathcal L_{\mathrm{BCE}}$, $\begin{bmatrix}2&-1\end{bmatrix}$, $\mathbb{R}^{2\times 2}$")
         self.assertEqual(out, "(u,v)ᵀ, xᵀ, ℒ_(BCE), [2, -1], ℝ^(2×2)")
 
+    def test_latex_listing_cases_underbrace_and_escaped_underscores(self):
+        src = "```latex\n\\mathbf{x}\\longrightarrow\\begin{cases}a=1 & \\text{(một)}\\\\[2pt] b=2 & \\text{(hai)}\\end{cases}\n```"
+        text, _ = prepare_markdown(src)
+        self.assertEqual(text, "𝐱⟶a=1 (một)\nb=2 (hai)")
+        self.assertEqual(convert_math(r"$$\underbrace{f_2c_1}_{\text{cũ}}+\underbrace{i_2}_{x}$$")[0], "f₂c₁ (cũ)+i₂")
+        self.assertEqual(convert_math(r"c\_{t−1} = f\_2c\_1, w\_y = \[2, 3\], z\_a")[0], "cₜ₋₁ = f₂c₁, w_y = [2, 3], zₐ")
+        self.assertEqual(convert_math(r"$\frac{1}{B}\sum_i x_i$ và $\frac{a}{b}=2$")[0], "(1/B)∑ᵢ xᵢ và a/b=2")
+        self.assertEqual(convert_math("lập_trình, hôm_nay, f_2c")[0], "lập_trình, hôm_nay, f₂c")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -18,7 +18,7 @@ def convert_scripts(text, guard=False):
     skipped = []
     def replace(match):
         mark, body = match.groups()
-        if guard and mark == "_" and body[0] not in "{(" and re.match(r"\w", match.string[match.end():match.end() + 1]):
+        if guard and mark == "_" and body[0].isalpha() and re.match(r"\w", match.string[match.end():match.end() + 1]):
             return match.group()
         table = _SUB if mark == "_" else _SUP
         keep = body.startswith("(")
@@ -124,8 +124,16 @@ def _latex(s, skipped, eat=False):
                 nxt = s[i + 1]
                 if nxt == "\\":
                     out.append("\n")
+                    skip = re.match(r"\[\s*-?\d*\.?\d+\s*(?:pt|em|ex|mm|cm|in)\s*\]", s[i + 2:])
+                    if skip:  # row spacing such as \\[2pt]
+                        i += skip.end()
                 elif nxt == "|":
                     out.append("‖")
+                elif nxt == "_" and s[i + 2:i + 3] == "{" and _group(s, i + 2):
+                    grp = _group(s, i + 2)  # Markdown writes z\_{t} for z_{t}
+                    out.append("_{" + _latex(grp[0], skipped, eat) + "}")
+                    i = grp[1]
+                    continue
                 elif nxt in _SPACES:
                     out.append(_SPACES[nxt])
                 elif nxt in _ESCAPED or nxt in string.punctuation:
@@ -149,7 +157,8 @@ def _latex(s, skipped, eat=False):
                 out.append(name)
             elif name in _SPACES:
                 out.append(_SPACES[name])
-            elif name in ("left", "right", "big", "Big", "bigg", "Bigg", "limits", "nolimits"):
+            elif name in ("left", "right", "big", "Big", "bigg", "Bigg", "bigl", "bigr", "Bigl", "Bigr",
+                          "biggl", "biggr", "Biggl", "Biggr", "limits", "nolimits"):
                 if i < len(s) and s[i] == ".":
                     i += 1
             elif name in ("begin", "end"):
@@ -168,17 +177,19 @@ def _latex(s, skipped, eat=False):
                         else:
                             out.append("[" + ", ".join("[" + ", ".join(r) + "]" for r in cells) + "]")
                         i = end + len(closing)
-                    elif end >= 0 and env in _ALIGNED:
-                        body = _latex(s[i:end], skipped, eat).replace("&", "")
-                        out.append("\n".join(l.strip() for l in body.split("\n") if l.strip()))
+                    elif end >= 0 and env in _ALIGNED | {"cases"}:
+                        body = _latex(s[i:end], skipped, eat).replace("&", " " if env == "cases" else "")
+                        out.append("\n".join(re.sub(r" {2,}", " ", l.strip()) for l in body.split("\n") if l.strip()))
                         i = end + len(closing)
             elif name == "frac" or name == "dfrac" or name == "tfrac":
                 a, b = _arg(s, i), None
                 if a:
                     b = _arg(s, a[1])
                 if a and b:
-                    out.append(_wrap(_latex(a[0], skipped, eat)) + "/" + _wrap(_latex(b[0], skipped, eat)))
+                    frac = _wrap(_latex(a[0], skipped, eat)) + "/" + _wrap(_latex(b[0], skipped, eat))
                     i = b[1]
+                    # "1/B∑" would read as 1/(B∑): bracket a fraction that is followed by more math
+                    out.append("(" + frac + ")" if i < len(s) and s[i] not in " \t\n,.;:)]}=+-−*/·<>≤≥≈≠|" else frac)
                 else:
                     out.append("\\" + name)
                     skipped.append("\\" + name)
@@ -195,6 +206,18 @@ def _latex(s, skipped, eat=False):
                     i = a[1]
                 else:
                     out.append("√")
+            elif name in ("underbrace", "overbrace"):
+                a = _arg(s, i)
+                if a:
+                    body, i = _latex(a[0], skipped, eat), a[1]
+                    j = i
+                    while j < len(s) and s[j] == " ":
+                        j += 1
+                    if j + 1 < len(s) and s[j] in "_^" and s[j + 1] == "{" and _group(s, j + 1):
+                        label, i = _group(s, j + 1)
+                        if label.lstrip().startswith("\\text"):  # keep worded labels, drop math ones
+                            body += " (" + _latex(label, skipped, eat) + ")"
+                    out.append(body)
             elif name in _ACCENTS:
                 a = _arg(s, i)
                 if a:
@@ -236,8 +259,8 @@ def _latex(s, skipped, eat=False):
 
 _MATH_SPANS = [
     re.compile(r"\$\$(.+?)\$\$", re.S),
-    re.compile(r"\\\[(.+?)\\\]", re.S),
-    re.compile(r"\\\((.+?)\\\)", re.S),
+    re.compile(r"(?<!\\)\\\[(.+?)(?<!\\)\\\]", re.S),
+    re.compile(r"(?<!\\)\\\((.+?)(?<!\\)\\\)", re.S),
     re.compile(r"(?<![\\$])\$([^$\n]+)\$(?!\$)"),
 ]
 
@@ -301,7 +324,7 @@ def convert_math(text):
     for pattern in _MATH_SPANS:
         # Delimiters count only if the inside looks like math: "$5 and $6" and Markdown's
         # escaped brackets "\\[1, 2\\]" stay as text. "$$" is always math.
-        text = pattern.sub(lambda m: _math_span(m.group(1), skipped) if pattern is _MATH_SPANS[0] or re.search(r"\\[A-Za-z]|[\^_{]", m.group(1)) or (pattern is _MATH_SPANS[-1] and m.group(1) == m.group(1).strip()) else m.group(0), text)
+        text = pattern.sub(lambda m: _math_span(m.group(1), skipped) if pattern is _MATH_SPANS[0] or re.search(r"\\[A-Za-z]" if pattern in _MATH_SPANS[1:3] else r"\\[A-Za-z]|[\^_{]", m.group(1)) or (pattern is _MATH_SPANS[-1] and m.group(1) == m.group(1).strip()) else m.group(0), text)
     text = _latex(text, skipped)
     text = _HTML_SCRIPT.sub(lambda m: _html_script(m, skipped), text)
     text = _BOLD_MD.sub(lambda m: _markdown_bold(m.group(1), skipped), text)
@@ -344,7 +367,7 @@ def markdown_to_text(text):
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip("\n")
 
 
-_FENCE = re.compile(r"^[ \t]*```[^\n]*\n(.*?)\n?[ \t]*```[ \t]*$", re.S | re.M)
+_FENCE = re.compile(r"^[ \t]*```([A-Za-z]*)[^\n]*\n(.*?)\n?[ \t]*```[ \t]*$", re.S | re.M)
 _DIAGRAM = re.compile(r"[─│┬┴┼▶◀▼▲╲╱┌┐└┘╔╗╚╝]|-{4,}|-->|<--")
 DIAGRAM_PLACEHOLDER = "[Sơ đồ minh họa — chèn hình]"
 
@@ -354,7 +377,9 @@ def code_blocks_to_text(text):
     placeholder line; other blocks (data lists) keep their lines with spaces collapsed."""
     diagrams = []
     def replace(match):
-        block = match.group(1)
+        lang, block = match.group(1).lower(), match.group(2)
+        if lang in ("latex", "tex", "math"):
+            return "$$\n" + block + "\n$$"  # a LaTeX listing is display math
         if _DIAGRAM.search(block):
             diagrams.append(block)
             return DIAGRAM_PLACEHOLDER
